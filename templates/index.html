@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Multi-Document Summarizer Bot</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <div class="chat-container">
+    <header class="chat-header">
+      <div>
+        <h2>Multi-Doc Summarizer Bot</h2>
+        <span class="subtitle">Unified BERTSum • TextRank • MMR</span>
+      </div>
+      <div class="controls">
+        <select id="num-sentences" title="Summary length">
+          <option value="3">3 sentences</option>
+          <option value="4" selected>4 sentences</option>
+          <option value="5">5 sentences</option>
+          <option value="6">6 sentences</option>
+        </select>
+        <button class="clear-btn" onclick="clearChat()">Clear</button>
+      </div>
+    </header>
+
+    <div id="chat-box" class="chat-box">
+      <div class="bot-msg">
+        Hello! I'm Summy, you can share multiple <strong>TEXT/PDF/DOCX</strong> files with ME or paste <strong>DOCUMENT TEXTS</strong> below (separate multiple documents with <code>===</code>), and I'll generate a <strong>SHORT SUMMARY</strong>
+      </div>
+    </div>
+
+    <div class="input-area">
+      <div class="file-row">
+        <label for="file-input" class="file-label">Upload .txt, .pdf, or .docx files:</label>
+        <input type="file" id="file-input" multiple accept=".txt,.pdf,.docx" />
+      </div>
+      <div id="file-list" class="file-list"></div>
+      <textarea id="doc-input" rows="3" placeholder="Paste multiple documents here (separate each document with ===)..."></textarea>
+      <textarea id="ref-input" rows="2" placeholder="Optional: Paste a reference summary to compute ROUGE-1, ROUGE-2, and ROUGE-L..."></textarea>
+      <button id="send-btn" onclick="sendDocuments()">Summarize</button>
+    </div>
+  </div>
+
+  <script>
+    const sessionId = crypto.randomUUID();
+
+    async function sendDocuments() {
+      const fileInput = document.getElementById("file-input");
+      const docInput = document.getElementById("doc-input");
+      const refInput = document.getElementById("ref-input");
+      const numSentences = document.getElementById("num-sentences").value;
+      const sendBtn = document.getElementById("send-btn");
+
+      let docs = docInput.value.trim()
+        ? docInput.value.split("===").map(d => d.trim()).filter(Boolean)
+        : [];
+
+      if (fileInput.files.length > 0) {
+       const formData = new FormData();
+       for (const file of fileInput.files) {
+         formData.append("files", file);
+       }
+       const extractRes = await fetch("/extract-files", { method: "POST", body: formData });
+       const extractData = await extractRes.json();
+       docs = docs.concat(extractData.documents || []);
+     }
+
+      if (docs.length === 0) {
+        alert("Please paste at least one document or upload .txt files.");
+        return;
+      }
+
+      appendMessage("user-msg", `Summarize <strong>${docs.length}</strong> document(s) (${numSentences} sentences).`);
+
+      sendBtn.disabled = true;
+      sendBtn.textContent = "Summarizing...";
+      const loadingDiv = appendMessage("bot-msg", "<em>Analyzing documents and generating summary...</em>");
+
+      try {
+        const res = await fetch("/summarize", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            session_id: sessionId,
+            documents: docs,
+            num_sentences: parseInt(numSentences),
+            reference_summary: refInput.value.trim()
+          })
+        });
+
+        const data = await res.json();
+        loadingDiv.remove();
+
+        if (data.error) {
+          appendMessage("bot-msg", `<span class="error">${data.error}</span>`);
+          return;
+        }
+
+        let html = `<strong>${data.algorithm} Summary</strong><p>${data.summary}</p>`;
+
+        if (data.glossary && data.glossary.length > 0) {
+          html += `
+            <table class="glossary-table">
+              <thead>
+                <tr><th>Important Word</th><th>Meaning</th></tr>
+              </thead>
+              <tbody>
+                ${data.glossary.map(row => `<tr><td><strong>${row.word}</strong></td><td>${row.meaning}</td></tr>`).join("")}
+              </tbody>
+            </table>
+          `;
+        }
+
+        if (data.metrics) {
+          const m = data.metrics;
+          let metricsParts = [];
+          if (m.rouge1_f1 !== undefined) metricsParts.push(`ROUGE-1: ${m.rouge1_f1}`);
+          if (m.rouge2_f1 !== undefined) metricsParts.push(`ROUGE-2: ${m.rouge2_f1}`);
+          if (m.rougeL_f1 !== undefined) metricsParts.push(`ROUGE-L: ${m.rougeL_f1}`);
+          metricsParts.push(`Reduction: ${m.reduction_percent}%`);
+          metricsParts.push(`Time: ${m.time_seconds}s`);
+          html += `<div class="metrics">${metricsParts.join(" | ")}</div>`;
+        }
+
+        appendMessage("bot-msg", html);
+      } catch (err) {
+        loadingDiv.remove();
+        appendMessage("bot-msg", `<span class="error">Request failed: ${err.message}</span>`);
+      } finally {
+        sendBtn.disabled = false;
+        sendBtn.textContent = "Summarize";
+      }
+    }
+
+    let selectedFiles = [];
+
+    document.getElementById("file-input").addEventListener("change", (e) => {
+      for (const file of e.target.files) {
+        if (!selectedFiles.some(f => f.name === file.name && f.size === file.size)) {
+          selectedFiles.push(file);
+        }
+      }
+      e.target.value = ""; // Allow adding more files on the next click
+      renderFileList();
+    });
+
+    function renderFileList() {
+      const list = document.getElementById("file-list");
+      list.innerHTML = selectedFiles.map((f, i) =>
+        `<span class="file-chip">${f.name} <button type="button" onclick="removeFile(${i})">×</button></span>`
+      ).join("");
+    }
+
+    function removeFile(index) {
+      selectedFiles.splice(index, 1);
+      renderFileList();
+    }
+
+    async function sendDocuments() {
+      const docInput = document.getElementById("doc-input");
+      const refInput = document.getElementById("ref-input");
+      const numSentences = document.getElementById("num-sentences").value;
+      const sendBtn = document.getElementById("send-btn");
+
+      let docs = docInput.value.trim()
+        ? docInput.value.split("===").map(d => d.trim()).filter(Boolean)
+        : [];
+
+      if (selectedFiles.length > 0) {
+        const formData = new FormData();
+        for (const file of selectedFiles) {
+          formData.append("files", file);
+        }
+        const extractRes = await fetch("/extract-files", { method: "POST", body: formData });
+        const extractData = await extractRes.json();
+        docs = docs.concat(extractData.documents || []);
+      }
+
+      if (docs.length === 0) {
+        alert("Please paste at least one document or upload .txt/.pdf/.docx files.");
+        return;
+      }
+
+      appendMessage("user-msg", `Summarize <strong>${docs.length}</strong> document(s) (${numSentences} sentences).`);
+
+      sendBtn.disabled = true;
+      sendBtn.textContent = "Summarizing...";
+      const loadingDiv = appendMessage("bot-msg", "<em>Analyzing documents and generating summary...</em>");
+
+      try {
+        const res = await fetch("/summarize", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            session_id: sessionId,
+            documents: docs,
+            num_sentences: parseInt(numSentences),
+            reference_summary: refInput.value.trim()
+          })
+        });
+
+        const data = await res.json();
+        loadingDiv.remove();
+
+        if (data.error) {
+          appendMessage("bot-msg", `<span class="error">${data.error}</span>`);
+          return;
+        }
+
+        let html = `<strong>${data.algorithm} Summary</strong><p>${data.summary}</p>`;
+
+        if (data.glossary && data.glossary.length > 0) {
+          html += `
+            <table class="glossary-table">
+              <thead>
+                <tr><th>Important Word</th><th>Meaning</th></tr>
+              </thead>
+              <tbody>
+                ${data.glossary.map(row => `<tr><td><strong>${row.word}</strong></td><td>${row.meaning}</td></tr>`).join("")}
+              </tbody>
+            </table>
+          `;
+        }
+
+        if (data.metrics) {
+          const m = data.metrics;
+          let metricsParts = [];
+          if (m.rouge1_f1 !== undefined) metricsParts.push(`ROUGE-1: ${m.rouge1_f1}`);
+          if (m.rouge2_f1 !== undefined) metricsParts.push(`ROUGE-2: ${m.rouge2_f1}`);
+          if (m.rougeL_f1 !== undefined) metricsParts.push(`ROUGE-L: ${m.rougeL_f1}`);
+          metricsParts.push(`Reduction: ${m.reduction_percent}%`);
+          metricsParts.push(`Time: ${m.time_seconds}s`);
+          html += `<div class="metrics">${metricsParts.join(" | ")}</div>`;
+        }
+
+        appendMessage("bot-msg", html);
+        selectedFiles = [];
+        renderFileList();
+      } catch (err) {
+        loadingDiv.remove();
+        appendMessage("bot-msg", `<span class="error">Request failed: ${err.message}</span>`);
+      } finally {
+        sendBtn.disabled = false;
+        sendBtn.textContent = "Summarize";
+      }
+    }
+
+    function appendMessage(cls, html) {
+      const box = document.getElementById("chat-box");
+      const div = document.createElement("div");
+      div.className = cls;
+      div.innerHTML = html;
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+      return div;
+    }
+
+    async function clearChat() {
+      await fetch("/clear", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionId })
+      });
+      document.getElementById("chat-box").innerHTML = `
+        <div class="bot-msg">Chat cleared and temporary MySQL keywords removed. Ready for new documents!</div>
+      `;
+    }
+  </script>
+</body>
+</html>
