@@ -6,9 +6,14 @@ import uuid
 from flask import Flask, render_template, request, jsonify
 from summarizer_engine import unified_summarize, extract_keywords_with_meanings
 from evaluator import evaluate_summary
-from db import save_temp_keywords, fetch_temp_keywords, get_connection
+from db import save_temp_keywords, fetch_temp_keywords, get_connection, init_db
 
 app = Flask(__name__)
+
+try:
+    init_db()
+except Exception as e:
+    print(f"DB init warning: {e}")
 
 @app.route("/")
 def index():
@@ -92,4 +97,4 @@ def extract_files():
     return jsonify({"documents": extracted_docs})
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(host="0.0.0.0", port=7860, debug=False)

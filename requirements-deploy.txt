@@ -1,0 +1,14 @@
+flask
+gunicorn
+mysql-connector-python
+python-dotenv
+certifi
+nltk
+scikit-learn
+networkx
+rouge-score
+torch
+transformers
+numpy
+pypdf
+python-docx
